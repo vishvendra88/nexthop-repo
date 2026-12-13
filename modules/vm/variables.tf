@@ -49,22 +49,15 @@ variable "admin_username" {
 }
 
 variable "admin_password" {
-  description = "Administrator password (required if disable_password_authentication is false)."
+  description = "Administrator password for the Virtual Machine."
   type        = string
-  default     = null
   sensitive   = true
-}
-
-variable "ssh_public_key" {
-  description = "SSH public key for the admin user."
-  type        = string
-  default     = null
 }
 
 variable "disable_password_authentication" {
   description = "Whether to disable password authentication on the Linux VM."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "os_disk_caching" {

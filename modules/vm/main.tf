@@ -1,14 +1,3 @@
-terraform {
-  required_version = ">= 1.5.0"
-
-  required_providers {
-    azurerm = {
-      source  = "hashicorp/azurerm"
-      version = ">= 3.0.0"
-    }
-  }
-}
-
 resource "azurerm_network_interface" "this" {
   name                = coalesce(var.nic_name, "${var.name}-nic")
   location            = var.location
@@ -33,14 +22,6 @@ resource "azurerm_linux_virtual_machine" "this" {
   disable_password_authentication = var.disable_password_authentication
   network_interface_ids           = [azurerm_network_interface.this.id]
   tags                            = var.tags
-
-  dynamic "admin_ssh_key" {
-    for_each = var.ssh_public_key != null ? [var.ssh_public_key] : []
-    content {
-      username   = var.admin_username
-      public_key = admin_ssh_key.value
-    }
-  }
 
   os_disk {
     caching              = var.os_disk_caching

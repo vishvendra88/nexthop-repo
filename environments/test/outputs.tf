@@ -1,30 +1,34 @@
-output "resource_group_name" {
-  description = "Name of the Resource Group."
-  value       = module.rg.name
+output "resource_group_names" {
+  description = "Map of Resource Group names."
+  value       = { for k, v in module.rg : k => v.name }
 }
 
-output "vnet_id" {
-  description = "ID of the Virtual Network."
-  value       = module.vnet.id
+output "vnet_ids" {
+  description = "Map of Virtual Network IDs."
+  value       = { for k, v in module.vnet : k => v.id }
 }
 
-output "subnet_id" {
-  description = "ID of the Subnet."
-  value       = module.subnet.id
+output "subnet_ids" {
+  description = "Map of Subnet IDs."
+  value       = { for k, v in module.subnet : k => v.id }
 }
 
-output "public_ip_address" {
-  description = "Allocated Public IP address."
-  value       = module.public_ip.ip_address
+output "nsg_ids" {
+  description = "Map of Network Security Group IDs."
+  value       = { for k, v in module.nsg : k => v.id }
 }
 
-output "vm_id" {
-  description = "ID of the Virtual Machine."
-  value       = module.vm.vm_id
+output "public_ip_addresses" {
+  description = "Map of allocated Public IP addresses."
+  value       = { for k, v in module.public_ip : k => v.ip_address }
 }
 
-output "vm_private_ip" {
-  description = "Private IP address of the Virtual Machine."
-  value       = module.vm.private_ip_address
+output "vm_ids" {
+  description = "Map of Virtual Machine IDs."
+  value       = { for k, v in module.vm : k => v.vm_id }
 }
 
+output "vm_private_ips" {
+  description = "Map of Virtual Machine private IP addresses."
+  value       = { for k, v in module.vm : k => v.private_ip_address }
+}
