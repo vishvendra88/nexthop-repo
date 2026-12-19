@@ -1,0 +1,130 @@
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - environments/**
+      - modules/**
+      - azure-pipelines.yml
+      - .azure-pipelines/**
+
+pr:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - environments/**
+      - modules/**
+      - azure-pipelines.yml
+      - .azure-pipelines/**
+
+pool:
+  name: 'Nexthop-agent'
+
+# Replace <YOUR_AZURE_SERVICE_CONNECTION> with your Azure DevOps ARM service connection name.
+variables:
+  terraformVersion: '1.14.9'
+  azureServiceConnection: '<YOUR_AZURE_SERVICE_CONNECTION>'
+  backendResourceGroup: 'ifrastate_1797696127766'
+  backendStorageAccount: 'ifrastate'
+  backendContainerName: 'terrafromstate'
+
+stages:
+  - stage: Validate
+    displayName: 'Format & Validate'
+    jobs:
+      - job: Validate
+        displayName: 'Terraform fmt & validate'
+        steps:
+          - checkout: self
+
+          - template: .azure-pipelines/templates/install-terraform.yml
+            parameters:
+              terraformVersion: ${{ variables.terraformVersion }}
+
+          - bash: |
+              set -euo pipefail
+              terraform fmt -check -recursive
+            displayName: 'Terraform Format Check'
+
+          - bash: |
+              set -euo pipefail
+              for env in dev test prod; do
+                echo "=== Validating environments/${env} ==="
+                terraform -chdir="environments/${env}" init -backend=false -input=false
+                terraform -chdir="environments/${env}" validate
+              done
+            displayName: 'Terraform Validate (dev, test, prod)'
+            env:
+              TF_IN_AUTOMATION: 'true'
+
+  - template: .azure-pipelines/templates/terraform-env.yml
+    parameters:
+      envName: 'dev'
+      stagePrefix: 'Dev'
+      workingDirectory: 'environments/dev'
+      planDependsOn:
+        - Validate
+      variableGroup: 'nexthop-dev'
+      adoEnvironment: 'nexthop-dev'
+      azureServiceConnection: ${{ variables.azureServiceConnection }}
+      backendResourceGroup: ${{ variables.backendResourceGroup }}
+      backendStorageAccount: ${{ variables.backendStorageAccount }}
+      backendContainerName: ${{ variables.backendContainerName }}
+      terraformVersion: ${{ variables.terraformVersion }}
+
+  - template: .azure-pipelines/templates/terraform-env.yml
+    parameters:
+      envName: 'test'
+      stagePrefix: 'Test'
+      workingDirectory: 'environments/test'
+      planDependsOn:
+        - Validate
+        - Dev_Apply
+      planCondition: |
+        and(
+          eq(dependencies.Validate.result, 'Succeeded'),
+          or(
+            eq(dependencies.Dev_Apply.result, 'Succeeded'),
+            and(
+              eq(variables['Build.Reason'], 'PullRequest'),
+              eq(dependencies.Dev_Apply.result, 'Skipped')
+            )
+          )
+        )
+      variableGroup: 'nexthop-test'
+      adoEnvironment: 'nexthop-test'
+      azureServiceConnection: ${{ variables.azureServiceConnection }}
+      backendResourceGroup: ${{ variables.backendResourceGroup }}
+      backendStorageAccount: ${{ variables.backendStorageAccount }}
+      backendContainerName: ${{ variables.backendContainerName }}
+      terraformVersion: ${{ variables.terraformVersion }}
+
+  - template: .azure-pipelines/templates/terraform-env.yml
+    parameters:
+      envName: 'prod'
+      stagePrefix: 'Prod'
+      workingDirectory: 'environments/prod'
+      planDependsOn:
+        - Validate
+        - Test_Apply
+      planCondition: |
+        and(
+          eq(dependencies.Validate.result, 'Succeeded'),
+          or(
+            eq(dependencies.Test_Apply.result, 'Succeeded'),
+            and(
+              eq(variables['Build.Reason'], 'PullRequest'),
+              eq(dependencies.Test_Apply.result, 'Skipped')
+            )
+          )
+        )
+      variableGroup: 'nexthop-prod'
+      adoEnvironment: 'nexthop-prod'
+      azureServiceConnection: ${{ variables.azureServiceConnection }}
+      backendResourceGroup: ${{ variables.backendResourceGroup }}
+      backendStorageAccount: ${{ variables.backendStorageAccount }}
+      backendContainerName: ${{ variables.backendContainerName }}
+      terraformVersion: ${{ variables.terraformVersion }}
