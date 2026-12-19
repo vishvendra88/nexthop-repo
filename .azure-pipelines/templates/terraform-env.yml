@@ -1,0 +1,154 @@
+parameters:
+  - name: envName
+    type: string
+  - name: stagePrefix
+    type: string
+  - name: workingDirectory
+    type: string
+  - name: planDependsOn
+    type: object
+  - name: planCondition
+    type: string
+    default: 'succeeded()'
+  - name: variableGroup
+    type: string
+  - name: adoEnvironment
+    type: string
+  - name: azureServiceConnection
+    type: string
+  - name: backendResourceGroup
+    type: string
+  - name: backendStorageAccount
+    type: string
+  - name: backendContainerName
+    type: string
+  - name: terraformVersion
+    type: string
+
+stages:
+  - stage: ${{ parameters.stagePrefix }}_Plan
+    displayName: '${{ parameters.stagePrefix }} - Plan'
+    dependsOn: ${{ parameters.planDependsOn }}
+    condition: ${{ parameters.planCondition }}
+    variables:
+      - group: ${{ parameters.variableGroup }}
+    jobs:
+      - job: Plan
+        displayName: 'Terraform Plan (${{ parameters.envName }})'
+        steps:
+          - checkout: self
+
+          - template: install-terraform.yml
+            parameters:
+              terraformVersion: ${{ parameters.terraformVersion }}
+
+          - task: AzureCLI@2
+            displayName: 'Terraform Init & Plan (${{ parameters.envName }})'
+            inputs:
+              azureSubscription: ${{ parameters.azureServiceConnection }}
+              scriptType: bash
+              scriptLocation: inlineScript
+              addSpnToEnvironment: true
+              workingDirectory: $(System.DefaultWorkingDirectory)/${{ parameters.workingDirectory }}
+              inlineScript: |
+                set -euo pipefail
+
+                export ARM_USE_AZUREAD=true
+                export ARM_CLIENT_ID="$servicePrincipalId"
+                export ARM_TENANT_ID="$tenantId"
+                export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+
+                if [ -n "${idToken:-}" ]; then
+                  export ARM_USE_OIDC=true
+                  export ARM_OIDC_TOKEN="$idToken"
+                elif [ -n "${servicePrincipalKey:-}" ]; then
+                  export ARM_CLIENT_SECRET="$servicePrincipalKey"
+                fi
+
+                terraform init -input=false \
+                  -backend-config="resource_group_name=${{ parameters.backendResourceGroup }}" \
+                  -backend-config="storage_account_name=${{ parameters.backendStorageAccount }}" \
+                  -backend-config="container_name=${{ parameters.backendContainerName }}" \
+                  -backend-config="key=${{ parameters.envName }}/terraform.tfstate" \
+                  -backend-config="use_azuread_auth=true"
+
+                terraform plan -input=false -out="${{ parameters.envName }}.tfplan"
+                terraform show -no-color "${{ parameters.envName }}.tfplan" > "${{ parameters.envName }}.tfplan.txt"
+                cat "${{ parameters.envName }}.tfplan.txt"
+            env:
+              TF_IN_AUTOMATION: 'true'
+              TF_VAR_admin_password: $(adminPassword)
+
+          - publish: $(System.DefaultWorkingDirectory)/${{ parameters.workingDirectory }}/${{ parameters.envName }}.tfplan
+            artifact: tfplan-${{ parameters.envName }}
+            displayName: 'Publish Terraform Plan (${{ parameters.envName }})'
+
+          - publish: $(System.DefaultWorkingDirectory)/${{ parameters.workingDirectory }}/${{ parameters.envName }}.tfplan.txt
+            artifact: tfplan-summary-${{ parameters.envName }}
+            displayName: 'Publish Plan Summary (${{ parameters.envName }})'
+
+  - stage: ${{ parameters.stagePrefix }}_Apply
+    displayName: '${{ parameters.stagePrefix }} - Apply'
+    dependsOn: ${{ parameters.stagePrefix }}_Plan
+    condition: |
+      and(
+        succeeded(),
+        ne(variables['Build.Reason'], 'PullRequest'),
+        eq(variables['Build.SourceBranch'], 'refs/heads/main')
+      )
+    variables:
+      - group: ${{ parameters.variableGroup }}
+    jobs:
+      - deployment: Apply
+        displayName: 'Terraform Apply (${{ parameters.envName }})'
+        # Configure Approvals & Checks on this Azure DevOps Environment for manual approval before Apply.
+        environment: ${{ parameters.adoEnvironment }}
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - download: current
+                  artifact: tfplan-${{ parameters.envName }}
+                  displayName: 'Download Terraform Plan (${{ parameters.envName }})'
+
+                - template: install-terraform.yml
+                  parameters:
+                    terraformVersion: ${{ parameters.terraformVersion }}
+
+                - task: AzureCLI@2
+                  displayName: 'Terraform Init & Apply (${{ parameters.envName }})'
+                  inputs:
+                    azureSubscription: ${{ parameters.azureServiceConnection }}
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    addSpnToEnvironment: true
+                    workingDirectory: $(System.DefaultWorkingDirectory)/${{ parameters.workingDirectory }}
+                    inlineScript: |
+                      set -euo pipefail
+
+                      export ARM_USE_AZUREAD=true
+                      export ARM_CLIENT_ID="$servicePrincipalId"
+                      export ARM_TENANT_ID="$tenantId"
+                      export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+
+                      if [ -n "${idToken:-}" ]; then
+                        export ARM_USE_OIDC=true
+                        export ARM_OIDC_TOKEN="$idToken"
+                      elif [ -n "${servicePrincipalKey:-}" ]; then
+                        export ARM_CLIENT_SECRET="$servicePrincipalKey"
+                      fi
+
+                      terraform init -input=false \
+                        -backend-config="resource_group_name=${{ parameters.backendResourceGroup }}" \
+                        -backend-config="storage_account_name=${{ parameters.backendStorageAccount }}" \
+                        -backend-config="container_name=${{ parameters.backendContainerName }}" \
+                        -backend-config="key=${{ parameters.envName }}/terraform.tfstate" \
+                        -backend-config="use_azuread_auth=true"
+
+                      terraform apply -input=false -auto-approve \
+                        "$(Pipeline.Workspace)/tfplan-${{ parameters.envName }}/${{ parameters.envName }}.tfplan"
+                  env:
+                    TF_IN_AUTOMATION: 'true'
+                    TF_VAR_admin_password: $(adminPassword)

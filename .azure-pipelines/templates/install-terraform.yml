@@ -1,0 +1,19 @@
+parameters:
+  - name: terraformVersion
+    type: string
+
+steps:
+  - bash: |
+      set -euo pipefail
+      TF_VERSION="${{ parameters.terraformVersion }}"
+      ZIP_NAME="terraform_${TF_VERSION}_linux_amd64.zip"
+      BASE_URL="https://releases.hashicorp.com/terraform/${TF_VERSION}"
+
+      curl -fsSLo "/tmp/${ZIP_NAME}" "${BASE_URL}/${ZIP_NAME}"
+      curl -fsSLo /tmp/terraform_SHA256SUMS "${BASE_URL}/terraform_${TF_VERSION}_SHA256SUMS"
+      (cd /tmp && grep " ${ZIP_NAME}$" terraform_SHA256SUMS | sha256sum -c -)
+      sudo unzip -oq "/tmp/${ZIP_NAME}" -d /usr/local/bin
+      rm -f "/tmp/${ZIP_NAME}" /tmp/terraform_SHA256SUMS
+
+      terraform version
+    displayName: 'Install Terraform ${{ parameters.terraformVersion }}'
